@@ -39,6 +39,14 @@ Log in once per vault:
 bw-grant login me
 ```
 
+If the login fails with "No providers available for this client", your two-step login method (passkey/FIDO2, Duo)
+does not work in the Bitwarden CLI. Log in with your personal API key instead
+(web vault → Settings → Security → Keys → View API key). Unlocking still needs your master password.
+
+```sh
+bw-grant login me --apikey
+```
+
 ## Use
 
 ```sh

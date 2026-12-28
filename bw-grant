@@ -3,7 +3,8 @@
 #   bw-grant [vault] [minutes]   unlock (asks for that vault's master password), share the session key
 #                                with agents via ~/.bw-session.<vault>, lock again after <minutes> (default 2).
 #                                Without a vault: pick one (fzf).
-#   bw-grant login [vault]       log in to a vault once (sets its server)
+#   bw-grant login [vault] [--apikey]  log in to a vault once (sets its server); --apikey if the
+#                                CLI does not support your two-step login (passkey, Duo)
 #   bw-grant lock [vault]        lock now and delete the key file; without a vault: all vaults
 #   bw-grant status              show which grants are active and until when
 #   bw-grant vaults              list the configured vaults
@@ -19,7 +20,7 @@ DEFAULT_MINUTES=2
 MAX_MINUTES=60
 
 usage() {
-  sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+  sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
 }
 
 pick_vault() {
@@ -69,8 +70,11 @@ is_logged_in() {
 }
 
 cmd_login() {
-  local vault email server
-  vault=$(vault_or_pick "${1:-}")
+  local vault="" email server apikey="" arg
+  for arg in "$@"; do
+    if [ "$arg" = "--apikey" ]; then apikey=1; else vault=$arg; fi
+  done
+  vault=$(vault_or_pick "$vault")
   email=$(vault_field "$vault" 2)
   server=$(vault_field "$vault" 3)
   mkdir -p "$(vault_dir "$vault")"
@@ -79,8 +83,18 @@ cmd_login() {
     return
   fi
   [ -n "$server" ] && bw_in "$vault" config server "$server" >/dev/null
-  echo "Log in to $vault ($email${server:+, $server})"
-  bw_in "$vault" login "$email" >/dev/null
+  if [ -n "$apikey" ]; then
+    echo "Log in to $vault ($email${server:+, $server}) with an API key"
+    echo "client_id and client_secret: web vault → Settings → Security → Keys → View API key"
+    bw_in "$vault" login --apikey >/dev/null
+  else
+    echo "Log in to $vault ($email${server:+, $server})"
+    if ! bw_in "$vault" login "$email" >/dev/null; then
+      echo "Login failed. If it said \"No providers available for this client\", your two-step login method" >&2
+      echo "(e.g. passkey/FIDO2 or Duo) does not work in the CLI. Log in with an API key: bw-grant login $vault --apikey" >&2
+      exit 1
+    fi
+  fi
   bw_in "$vault" lock >/dev/null
   echo "$vault: logged in. Grant access with: bw-grant $vault"
 }
@@ -137,7 +151,7 @@ esac
 ensure_config
 
 case "${1:-}" in
-  login) cmd_login "${2:-}" ;;
+  login) shift; cmd_login "$@" ;;
   lock)
     if [ -n "${2:-}" ]; then
       require_vault "$2"
