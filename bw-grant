@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Give agents time-limited access to a Bitwarden vault. Works with several vaults (accounts).
+#   bw-grant [vault] [minutes]   unlock (asks for that vault's master password), share the session key
+#                                with agents via ~/.bw-session.<vault>, lock again after <minutes> (default 2).
+#                                Without a vault: pick one (fzf).
+#   bw-grant login [vault]       log in to a vault once (sets its server)
+#   bw-grant lock [vault]        lock now and delete the key file; without a vault: all vaults
+#   bw-grant status              show which grants are active and until when
+#   bw-grant vaults              list the configured vaults
+# Vaults: ~/.config/bw-grant/vaults, one per line: <alias> <email> [server]
+# Agents use the key only through `bwa`.
+set -euo pipefail
+
+src="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=lib.sh
+. "$src/lib.sh"
+
+DEFAULT_MINUTES=2
+MAX_MINUTES=60
+
+usage() {
+  sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+}
+
+pick_vault() {
+  local choices
+  choices=$(vault_lines | awk '{printf "%-12s %s\n", $1, $2}')
+  if [ "$(printf '%s\n' "$choices" | wc -l)" -eq 1 ]; then
+    awk '{print $1}' <<<"$choices"
+    return
+  fi
+  if command -v fzf >/dev/null; then
+    printf '%s\n' "$choices" | fzf --height=~10 --reverse --prompt='Vault> ' | awk '{print $1}'
+    return
+  fi
+  local PS3='Vault: ' line
+  select line in $(vault_aliases); do
+    [ -n "$line" ] && echo "$line" && return
+  done
+}
+
+vault_or_pick() {
+  local vault=${1:-}
+  [ -n "$vault" ] || vault=$(pick_vault)
+  [ -n "$vault" ] || die "No vault chosen."
+  require_vault "$vault"
+  echo "$vault"
+}
+
+stop_timer() {
+  local timer pid
+  timer=$(timer_file "$1")
+  if [ -f "$timer" ]; then
+    read -r pid _ <"$timer" || true
+    [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null || true
+    rm -f "$timer"
+  fi
+}
+
+lock_vault() {
+  stop_timer "$1"
+  rm -f "$(key_file "$1")"
+  bw_in "$1" lock >/dev/null 2>&1 || true
+  echo "$1: locked, agent access revoked."
+}
+
+is_logged_in() {
+  ! bw_in "$1" status | grep -q '"status":"unauthenticated"'
+}
+
+cmd_login() {
+  local vault email server
+  vault=$(vault_or_pick "${1:-}")
+  email=$(vault_field "$vault" 2)
+  server=$(vault_field "$vault" 3)
+  mkdir -p "$(vault_dir "$vault")"
+  if is_logged_in "$vault"; then
+    echo "$vault: already logged in as $email."
+    return
+  fi
+  [ -n "$server" ] && bw_in "$vault" config server "$server" >/dev/null
+  echo "Log in to $vault ($email${server:+, $server})"
+  bw_in "$vault" login "$email" >/dev/null
+  bw_in "$vault" lock >/dev/null
+  echo "$vault: logged in. Grant access with: bw-grant $vault"
+}
+
+cmd_status() {
+  local vault until
+  for vault in $(vault_aliases); do
+    if [ -s "$(key_file "$vault")" ] && [ -f "$(timer_file "$vault")" ]; then
+      read -r _ until <"$(timer_file "$vault")"
+      echo "$vault: grant active until $until"
+    else
+      echo "$vault: no grant"
+    fi
+  done
+}
+
+cmd_grant() {
+  local vault="" minutes=$DEFAULT_MINUTES arg
+  for arg in "$@"; do
+    if [[ "$arg" =~ ^[0-9]+$ ]]; then minutes=$arg; else vault=$arg; fi
+  done
+  if [ "$minutes" -lt 1 ] || [ "$minutes" -gt "$MAX_MINUTES" ]; then
+    die "Minutes must be 1-$MAX_MINUTES. See: bw-grant --help"
+  fi
+  vault=$(vault_or_pick "$vault")
+  is_logged_in "$vault" || die "$vault is not logged in. Run: bw-grant login $vault"
+
+  local email key keyfile timer until
+  email=$(vault_field "$vault" 2)
+  printf 'Master password for %s (%s): ' "$vault" "$email" >&2
+  IFS= read -rs BW_GRANT_PASSWORD </dev/tty
+  echo >&2
+  export BW_GRANT_PASSWORD
+  key=$(bw_in "$vault" unlock --raw --passwordenv BW_GRANT_PASSWORD)
+  unset BW_GRANT_PASSWORD
+
+  keyfile=$(key_file "$vault")
+  timer=$(timer_file "$vault")
+  stop_timer "$vault"
+  (umask 077 && printf '%s' "$key" >"$keyfile")
+  unset key
+
+  until=$(date -v+"${minutes}"M '+%H:%M:%S')
+  nohup bash -c "sleep $((minutes * 60)); rm -f '$keyfile' '$timer'; BITWARDENCLI_APPDATA_DIR='$(vault_dir "$vault")' bw lock >/dev/null 2>&1" >/dev/null 2>&1 &
+  echo "$! $until" >"$timer"
+  disown
+
+  echo "$vault: agent access granted for $minutes min (until $until). Revoke early: bw-grant lock $vault"
+}
+
+case "${1:-}" in
+  -h | --help | help) usage; exit 0 ;;
+esac
+ensure_config
+
+case "${1:-}" in
+  login) cmd_login "${2:-}" ;;
+  lock)
+    if [ -n "${2:-}" ]; then
+      require_vault "$2"
+      lock_vault "$2"
+    else
+      for v in $(vault_aliases); do lock_vault "$v"; done
+    fi
+    ;;
+  status) cmd_status ;;
+  vaults) vault_lines | awk '{printf "%-12s %-32s %s\n", $1, $2, ($3 == "" ? "bitwarden.com" : $3)}' ;;
+  *) cmd_grant "$@" ;;
+esac

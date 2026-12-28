@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Bitwarden CLI for agents: runs `bw` with the session key that `bw-grant` shared.
+#   bwa [--vault <alias>] <bw args...>
+# Without --vault it uses the one vault with an active grant. With several active grants --vault is required.
+# Without an active grant it fails, so the agent has to ask the human to run `bw-grant`.
+set -euo pipefail
+
+src="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=lib.sh
+. "$src/lib.sh"
+ensure_config
+
+vault="${BW_VAULT:-}"
+case "${1:-}" in
+  -v | --vault)
+    vault=${2:-}
+    shift 2 || die "Usage: bwa --vault <alias> <bw args...>"
+    ;;
+  --vault=*)
+    vault=${1#*=}
+    shift
+    ;;
+esac
+
+if [ -z "$vault" ]; then
+  active=""
+  for v in $(vault_aliases); do
+    [ -s "$(key_file "$v")" ] && active="$active $v"
+  done
+  read -r -a granted <<<"$active"
+  case "${#granted[@]}" in
+    0) die "No Bitwarden grant active. Ask the human to run 'bw-grant [vault] [minutes]' in their own terminal." ;;
+    1) vault=${granted[0]} ;;
+    *) die "Several grants active:$active. Choose one: bwa --vault <alias> <bw args...>" ;;
+  esac
+fi
+
+require_vault "$vault"
+keyfile=$(key_file "$vault")
+[ -s "$keyfile" ] || die "No grant for vault '$vault'. Ask the human to run 'bw-grant $vault [minutes]' in their own terminal."
+
+BITWARDENCLI_APPDATA_DIR="$(vault_dir "$vault")" BW_SESSION=$(cat "$keyfile") exec bw "$@"

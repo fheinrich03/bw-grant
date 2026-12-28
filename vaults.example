@@ -1,0 +1,5 @@
+# Copy to ~/.config/bw-grant/vaults and fill in.
+# One vault (Bitwarden account) per line: <alias> <email> [server]
+# Server defaults to bitwarden.com. EU cloud: https://vault.bitwarden.eu
+me     you@example.com     https://vault.bitwarden.eu
+team   team@example.com
