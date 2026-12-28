@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Give agents time-limited access to a Bitwarden vault. Works with several vaults (accounts).
-#   bw-grant [vault] [minutes]   unlock (asks for that vault's master password), share the session key
-#                                with agents via ~/.bw-session.<vault>, lock again after <minutes> (default 2).
-#                                Without a vault: pick one (fzf).
-#   bw-grant login [vault] [--apikey]  log in to a vault once (sets its server); --apikey if the
-#                                CLI does not support your two-step login (passkey, Duo)
-#   bw-grant lock [vault]        lock now and delete the key file; without a vault: all vaults
-#   bw-grant status              show which grants are active and until when
-#   bw-grant vaults              list the configured vaults
+#   bwg [vault] [minutes]          unlock (asks for that vault's master password), share the session key
+#                                  with agents via ~/.bw-session.<vault>, lock again after <minutes> (default 2).
+#                                  Without a vault: pick one (fzf).
+#   bwg login [vault] [--apikey]   log in to a vault once (sets its server); --apikey if the CLI
+#                                  does not support your two-step login (passkey, Duo)
+#   bwg lock [vault]               lock now and delete the key file; without a vault: all vaults
+#   bwg status                     show which grants are active and until when
+#   bwg vaults                     list the configured vaults
 # Vaults: ~/.config/bw-grant/vaults, one per line: <alias> <email> [server]
 # Agents use the key only through `bwa`.
 set -euo pipefail
@@ -91,12 +91,12 @@ cmd_login() {
     echo "Log in to $vault ($email${server:+, $server})"
     if ! bw_in "$vault" login "$email" >/dev/null; then
       echo "Login failed. If it said \"No providers available for this client\", your two-step login method" >&2
-      echo "(e.g. passkey/FIDO2 or Duo) does not work in the CLI. Log in with an API key: bw-grant login $vault --apikey" >&2
+      echo "(e.g. passkey/FIDO2 or Duo) does not work in the CLI. Log in with an API key: bwg login $vault --apikey" >&2
       exit 1
     fi
   fi
   bw_in "$vault" lock >/dev/null
-  echo "$vault: logged in. Grant access with: bw-grant $vault"
+  echo "$vault: logged in. Grant access with: bwg $vault"
 }
 
 cmd_status() {
@@ -117,10 +117,10 @@ cmd_grant() {
     if [[ "$arg" =~ ^[0-9]+$ ]]; then minutes=$arg; else vault=$arg; fi
   done
   if [ "$minutes" -lt 1 ] || [ "$minutes" -gt "$MAX_MINUTES" ]; then
-    die "Minutes must be 1-$MAX_MINUTES. See: bw-grant --help"
+    die "Minutes must be 1-$MAX_MINUTES. See: bwg --help"
   fi
   vault=$(vault_or_pick "$vault")
-  is_logged_in "$vault" || die "$vault is not logged in. Run: bw-grant login $vault"
+  is_logged_in "$vault" || die "$vault is not logged in. Run: bwg login $vault"
 
   local email key keyfile timer until
   email=$(vault_field "$vault" 2)
@@ -142,7 +142,7 @@ cmd_grant() {
   echo "$! $until" >"$timer"
   disown
 
-  echo "$vault: agent access granted for $minutes min (until $until). Revoke early: bw-grant lock $vault"
+  echo "$vault: agent access granted for $minutes min (until $until). Revoke early: bwg lock $vault"
 }
 
 case "${1:-}" in

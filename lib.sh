@@ -1,4 +1,4 @@
-# Shared helpers for bw-grant and bwa. Sourced, not run.
+# Shared helpers for bwg and bwa. Sourced, not run.
 # Every vault (Bitwarden account) gets its own Bitwarden CLI data dir, so several accounts can stay logged in.
 
 BW_GRANT_CONFIG="${BW_GRANT_CONFIG:-$HOME/.config/bw-grant/vaults}"
