@@ -66,6 +66,25 @@ bwa list items --search "Synology" | jq -r '.[].name'   # uses the one vault wit
 bwa --vault team get item "<name>"                      # required when several grants are active
 ```
 
+## bw-grant and plain `bw`
+
+Use `bw-grant login <vault>` to log in, not `bw login`. The two never share state:
+
+| | plain `bw` | bw-grant |
+| --- | --- | --- |
+| Data dir | `~/Library/Application Support/Bitwarden CLI/` (CLI default on macOS) | `~/.local/share/bw-grant/<vault>/`, one per vault |
+| Holds | server, email, login state, device id: one account only | the same, per vault |
+| Vault list | — | `~/.config/bw-grant/vaults`, only bw-grant reads it |
+
+bw-grant runs `bw` with `BITWARDENCLI_APPDATA_DIR` set to the vault's dir. Without that variable `bw` uses its default dir,
+so `bw login`, `bw config server` and `bw unlock` there neither see nor change a bw-grant vault.
+
+- **Log in:** always `bw-grant login <vault>` (add `--apikey` if your two-step login is not supported by the CLI).
+- **Agents:** you run `bw-grant <vault>`, they use `bwa`.
+- **Yourself in a terminal:** `bw-grant <vault>`, then `bwa --vault <vault> …`. Keep in mind that agents can use the vault while the grant runs.
+  For everyday use the Bitwarden app or browser extension is easier.
+- **Plain `bw`:** not needed. If you use it anyway, it is a second, separate login with its own server setting.
+
 ## Agent skill
 
 Tell your agent how to use it, for example in a skill or `CLAUDE.md`:
